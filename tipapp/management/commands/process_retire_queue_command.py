@@ -4,6 +4,8 @@ Management command to process jobs queued for retirement.
 Picks up jobs in RETIRE_QUEUED status one at a time and performs the full
 retire sequence:
   1. Move the processed data folder to the retired archive
+     (and move an unprocessed upload from pending_imports to the
+     uploads history folder, if any)
   2. Delete GeoServer Coverage Stores (mosaic + individual images)
   3. Delete TIF files from GeoServer storage (rclone mount)
   4. Delete PostGIS records (footprints, boundaries, centroids)
@@ -54,6 +56,44 @@ def _process_retire_queue(stdout=None):
 
     for job in queued_jobs:
         _retire_job(job, stdout)
+
+
+def _move_pending_archive_to_uploads_history(job, now):
+    """Move the job's uploaded archive from pending_imports to the uploads history folder.
+
+    Processed jobs keep their original archive there too, so the Original File
+    download on the Upload & Monitor page works for the retired job.
+
+    Returns an error message on failure, otherwise None.
+    """
+    file_path = job.file_path
+    if not file_path:
+        return None
+
+    pending_dir = os.path.realpath(settings.PENDING_IMPORT_PATH)
+    real_path = os.path.realpath(file_path)
+    if os.path.dirname(real_path) != pending_dir or not os.path.isfile(real_path):
+        return None
+
+    dest = os.path.join(settings.UPLOADS_HISTORY_PATH, os.path.basename(real_path))
+    if os.path.exists(dest):
+        dest = f"{dest}.RETIRED_{now.strftime('%Y%m%d_%H%M%S')}"
+
+    try:
+        os.makedirs(settings.UPLOADS_HISTORY_PATH, exist_ok=True)
+        try:
+            os.rename(real_path, dest)
+        except OSError:
+            # Cross-filesystem move: copy the file data only (no metadata),
+            # same as the upload handling in unzip_and_prepare.
+            shutil.copyfile(real_path, dest)
+            os.unlink(real_path)
+        logger.info(f"Pending archive moved to uploads history: {real_path} -> {dest}")
+        return None
+    except Exception as e:
+        error_msg = f"Failed to move pending archive to uploads history: {e}"
+        logger.error(error_msg, exc_info=True)
+        return error_msg
 
 
 def _retire_job(job, stdout=None):
@@ -108,6 +148,16 @@ def _retire_job(job, stdout=None):
         logger.warning(
             f"Processed data folder not found (may have been moved already): {original_folder}"
         )
+
+    # ------------------------------------------------------------------
+    # Step 1b: Move an unprocessed upload out of pending_imports
+    # ------------------------------------------------------------------
+    # A job retired before processing (e.g. QUEUED) still has its archive in
+    # pending_imports. If it stays there, the next import run finds the job by
+    # file_path and processes the retired flight again.
+    pending_error = _move_pending_archive_to_uploads_history(job, now)
+    if pending_error:
+        errors.append(pending_error)
 
     # ------------------------------------------------------------------
     # Step 2: Delete GeoServer Coverage Stores
