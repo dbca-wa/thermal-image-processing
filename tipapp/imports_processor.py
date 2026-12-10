@@ -79,14 +79,16 @@ class ImportsProcessor():
                 
                 # Update job status to PROCESSING if found
                 if job:
-                    # Skip files whose job is already FAILED — prevents infinite retry loops
-                    # (e.g. when a previous validation error left the file in pending_imports).
-                    if job.status == 'FAILED':
+                    # Only process jobs that are waiting for processing. This skips
+                    # FAILED jobs (prevents infinite retry loops when a previous
+                    # error left the file in pending_imports) and jobs that are
+                    # being retired or already retired.
+                    if job.status not in ('UPLOADED', 'QUEUED'):
                         logger.info(
-                            f"Skipping {filename}: job {job.id} is already in FAILED status. "
+                            f"Skipping {filename}: job {job.id} is in {job.status} status. "
                             "Remove the file from pending_imports to clear it."
                         )
-                        print(f"  -> Skipping {filename}: job already FAILED.")
+                        print(f"  -> Skipping {filename}: job is in {job.status} status.")
                         continue
 
                     try:

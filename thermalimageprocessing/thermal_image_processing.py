@@ -54,7 +54,6 @@ else:
     logger.error("ERROR: POSTGIS_DATABASE_URL environment variable is not set.")
     sys.exit(1) 
 
-logger.debug(f'postgis_table: {postgis_table}')
 districts_dataset_name = settings.DISTRICTS_GPKG_PATH
 # Resolve relative paths from BASE_DIR (project root), consistent with settings.DISTRICTS_GPKG_PATH
 districts_gpkg = os.path.join(settings.BASE_DIR, districts_dataset_name) if districts_dataset_name and not os.path.isabs(districts_dataset_name) else districts_dataset_name
